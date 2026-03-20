@@ -7,7 +7,7 @@ export const { handle, signIn, signOut } = SvelteKitAuth({
       authorization:
         "https://accounts.spotify.com/authorize?" +
         new URLSearchParams({
-          scope: "user-read-email",
+          scope: "user-top-read user-read-recently-played",
         }),
     }),
   ],
