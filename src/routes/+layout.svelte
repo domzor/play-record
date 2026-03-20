@@ -12,7 +12,8 @@
 </script>
 
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
-<nav class="flex gap-2">
+
+<nav class="mb-2 flex gap-2">
   <a href="/">Home</a>
   <a href="/user/profile">Profile</a>
   <div class="ml-auto flex gap-2">

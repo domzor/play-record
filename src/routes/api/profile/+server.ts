@@ -1,7 +1,7 @@
 import { json, redirect } from "@sveltejs/kit";
+import type { RequestHandler } from "./$types";
 
-/** @type {import('./$types').RequestHandler} */
-export async function GET({ locals }) {
+export const GET: RequestHandler = async ({ locals }) => {
   const session = await locals.auth();
 
   if (!session?.accessToken) {
@@ -16,4 +16,4 @@ export async function GET({ locals }) {
 
   const data = await response.json();
   return json(data);
-}
+};
