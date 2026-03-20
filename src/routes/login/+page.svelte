@@ -2,7 +2,7 @@
   import { signIn } from "@auth/sveltekit/client";
 
   const handleSignIn = async () => {
-    await signIn("spotify", { redirectTo: "/user/profile" });
+    await signIn("spotify", { redirectTo: "/" });
   };
 </script>
 
