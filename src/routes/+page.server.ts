@@ -16,7 +16,7 @@ const timeRanges = {
   long_term: "Last year",
 } satisfies Record<TimeRange, string>;
 
-export const load: PageServerLoad = async ({ url }) => {
+export const load: PageServerLoad = async ({ url, setHeaders }) => {
   const requested = url.searchParams.get("range");
   const range: TimeRange =
     requested && requested in timeRanges ? (requested as TimeRange) : "medium_term";
@@ -28,6 +28,9 @@ export const load: PageServerLoad = async ({ url }) => {
       getTopTracks(range),
       getRecentlyPlayed(),
     ]);
+
+    // Short CDN cache keeps Spotify API quota usage low; nothing is stored by the app.
+    setHeaders({ "cache-control": "public, max-age=0, s-maxage=300" });
 
     return {
       range,
