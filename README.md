@@ -2,7 +2,7 @@
 
 A small personal web page that shows my own top artists, top tracks and recently played tracks, fetched live from the Spotify Web API. It is a hobby project, not affiliated with or endorsed by Spotify.
 
-Built with SvelteKit, deployed on Vercel. There is no login and no database: the server uses a single long-lived refresh token to read one account's data on request, and nothing from Spotify is stored.
+Built with SvelteKit, deployed on Vercel. There is no login and no database: the server uses a single long-lived refresh token to read one account's data on request. The app keeps no persistent copy; responses may be cached by the CDN for five minutes.
 
 ## What it shows
 
@@ -11,7 +11,7 @@ Separate pages, all linking back to Spotify with unaltered artwork:
 - `/` – profile name and avatar, plus the last 20 played tracks
 - `/top-artists` and `/top-tracks` – last 4 weeks, 6 months or year, via `?range=short_term|medium_term|long_term` (default 6 months); the nav keeps the chosen range when switching between them
 
-Responses are cached for five minutes at the CDN to stay within Spotify's API quota.
+Responses are cached at the CDN for five minutes to reduce Spotify API usage.
 
 ## Running it
 

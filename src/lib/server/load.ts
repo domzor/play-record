@@ -10,7 +10,9 @@ export const timeRanges = {
 
 export function parseTimeRange(url: URL): TimeRange {
   const requested = url.searchParams.get("range");
-  return requested && requested in timeRanges ? (requested as TimeRange) : "medium_term";
+  return requested && Object.hasOwn(timeRanges, requested)
+    ? (requested as TimeRange)
+    : "medium_term";
 }
 
 /** Runs a Spotify request for a page load, turning known failures into friendly errors. */
@@ -21,7 +23,7 @@ export async function loadSpotify<T>(
   try {
     const result = await request();
 
-    // Short CDN cache keeps Spotify API quota usage low; nothing is stored by the app.
+    // Short CDN cache reduces Spotify API quota usage; the app keeps no persistent copy.
     setHeaders({ "cache-control": "public, max-age=0, s-maxage=300" });
 
     return result;
