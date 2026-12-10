@@ -1,0 +1,54 @@
+name: Spotify re-authorization reminder
+
+# Spotify refresh tokens expire 6 months after authorization and cannot be
+# renewed automatically. This opens an issue (which emails the owner) once the
+# token is about 5 months old.
+on:
+  schedule:
+    - cron: "0 8 1 * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open reminder issue if the token is getting old
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          AUTHORIZED_AT: ${{ vars.SPOTIFY_AUTHORIZED_AT }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [ -z "$AUTHORIZED_AT" ]; then
+            echo "SPOTIFY_AUTHORIZED_AT is not set; nothing to do."
+            exit 0
+          fi
+
+          age_days=$(( ( $(date +%s) - $(date -d "$AUTHORIZED_AT" +%s) ) / 86400 ))
+          echo "Token authorized $age_days days ago ($AUTHORIZED_AT)."
+          if [ "$age_days" -lt 150 ]; then
+            exit 0
+          fi
+
+          label="spotify-reauth"
+          gh label create "$label" --color D93F0B \
+            --description "Spotify refresh token needs re-authorizing" 2>/dev/null || true
+
+          if [ -n "$(gh issue list --label "$label" --state open --json number --jq '.[].number')" ]; then
+            echo "A reminder issue is already open."
+            exit 0
+          fi
+
+          gh issue create \
+            --title "Re-authorize Spotify (token is $age_days days old)" \
+            --label "$label" \
+            --assignee "$OWNER" \
+            --body "The Spotify refresh token was authorized on $AUTHORIZED_AT and expires after 6 months.
+
+          1. Run \`npm run token\` and approve access.
+          2. Update \`SPOTIFY_REFRESH_TOKEN\` in \`.env\` and in the hosting environment variables, then redeploy.
+          3. Run \`gh variable set SPOTIFY_AUTHORIZED_AT --body \"\$(date +%F)\"\`.
+          4. Close this issue."
