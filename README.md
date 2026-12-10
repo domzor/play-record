@@ -6,11 +6,12 @@ Built with SvelteKit, deployed on Vercel. There is no login and no database: the
 
 ## What it shows
 
-- Profile name and avatar
-- Top artists and top tracks (last 4 weeks, 6 months or year, via `?range=short_term|medium_term|long_term`)
-- Last 10 recently played tracks
+Separate pages, all linking back to Spotify with unaltered artwork:
 
-Items link back to Spotify. Artwork is shown unaltered. Responses are cached for five minutes at the CDN to stay within Spotify's API quota.
+- `/` – profile name and avatar, plus the last 20 played tracks
+- `/top-artists` and `/top-tracks` – last 4 weeks, 6 months or year, via `?range=short_term|medium_term|long_term` (default 6 months); the nav keeps the chosen range when switching between them
+
+Responses are cached for five minutes at the CDN to stay within Spotify's API quota.
 
 ## Running it
 
