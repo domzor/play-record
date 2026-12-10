@@ -3,11 +3,11 @@
 </script>
 
 <svelte:head>
-  <title>play-record</title>
+  <title>Play Record</title>
 </svelte:head>
 
 <header>
-  <h1>play-record</h1>
+  <h1>Play Record</h1>
   <p>
     {#if data.profile.external_urls.spotify}
       <a href={data.profile.external_urls.spotify}>
