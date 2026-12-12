@@ -2,7 +2,7 @@
 
 A personal hobby project that shows my Spotify profile, top artists and tracks, and recently played tracks. Built with SvelteKit and hosted on Vercel; it is not affiliated with or endorsed by Spotify.
 
-It's still a WIP and has not been styled yet.
+It's still a WIP and hasn't been styled yet.
 
 Live site: [play-record.vercel.app](https://play-record.vercel.app/)
 
