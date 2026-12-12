@@ -13,13 +13,10 @@ const script = fileURLToPath(new URL("../scripts/get-refresh-token.mjs", import.
 const mocks = new URL("./fixtures/token-mocks.ts", import.meta.url);
 
 interface AuthorizationOptions {
-  failGh?: boolean;
-  failClipboard?: boolean;
   failOpen?: boolean;
   failOpenExit?: boolean;
   token?: string;
   browserAnswer?: string | null;
-  answer?: string;
   earlyCallback?: boolean;
 }
 
@@ -27,25 +24,22 @@ async function runAuthorization(
   t: TestContext,
   contents: string,
   {
-    failGh = false,
-    failClipboard = false,
     failOpen = false,
     failOpenExit = false,
     token = "new-token_123",
     browserAnswer = "n\n",
-    answer = "y\n",
     earlyCallback = false,
   }: AuthorizationOptions = {}
 ) {
   const dir = await mkdtemp(join(tmpdir(), "spotify-token-test-"));
   t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
   await writeFile(join(dir, ".env"), contents);
-  const gh = join(dir, "gh");
-  await writeFile(
-    gh,
-    '#!/bin/sh\nprintf "%s\\n" "$@" > "$TEST_GH_FILE"\nif [ "$TEST_GH_FAIL" = 1 ]; then echo "gh failed" >&2; exit 1; fi\n'
-  );
-  await chmod(gh, 0o755);
+  const cliCalls = join(dir, "cli-calls");
+  for (const cli of ["gh", "vercel"]) {
+    const mockCli = join(dir, cli);
+    await writeFile(mockCli, '#!/bin/sh\nprintf "%s\\n" "$0" >> "$TEST_CLI_CALLS"\n');
+    await chmod(mockCli, 0o755);
+  }
   const listener = createServer();
   listener.listen(0, "127.0.0.1");
   await once(listener, "listening");
@@ -67,10 +61,7 @@ async function runAuthorization(
         SPOTIFY_CLIENT_ID: "client",
         SPOTIFY_CLIENT_SECRET: "secret",
         SPOTIFY_REDIRECT_URI: `http://127.0.0.1:${port}/callback`,
-        TEST_GH_FILE: join(dir, "gh-args"),
-        TEST_GH_FAIL: failGh ? "1" : "0",
-        TEST_CLIPBOARD_FILE: join(dir, "clipboard"),
-        TEST_CLIPBOARD_FAIL: failClipboard ? "1" : "0",
+        TEST_CLI_CALLS: cliCalls,
         TEST_OPEN_FILE: join(dir, "opened-url"),
         TEST_OPEN_FAIL: failOpen ? "1" : "0",
         TEST_OPEN_EXIT_FAIL: failOpenExit ? "1" : "0",
@@ -106,7 +97,7 @@ async function runAuthorization(
   else child.stdin.write(browserAnswer);
   await waitFor("Waiting for the redirect");
   const callback = await (earlyResponse ?? fetch(callbackUrl));
-  if (!child.stdin.writableEnded) child.stdin.end(answer);
+  if (!child.stdin.writableEnded) child.stdin.end();
   const [exitCode] = await exited;
   return {
     stdout,
@@ -114,10 +105,7 @@ async function runAuthorization(
     status: callback.status,
     exitCode,
     contents: await readFile(join(dir, ".env"), "utf8"),
-    ghArgs: existsSync(join(dir, "gh-args")) ? await readFile(join(dir, "gh-args"), "utf8") : null,
-    clipboard: existsSync(join(dir, "clipboard"))
-      ? await readFile(join(dir, "clipboard"), "utf8")
-      : null,
+    cliCalls: existsSync(cliCalls) ? await readFile(cliCalls, "utf8") : null,
     openedUrl: existsSync(join(dir, "opened-url"))
       ? await readFile(join(dir, "opened-url"), "utf8")
       : null,
@@ -227,45 +215,27 @@ test(
 test("does not open a browser without confirmation input", { timeout: 10000 }, async (t) => {
   const result = await runAuthorization(t, "OTHER=value\n", { browserAnswer: null });
   assert.equal(result.openedUrl, null);
-  assert.equal(result.ghArgs, null);
   assert.equal(result.exitCode, 0);
 });
 
-test("preserves piped answers for both prompts", { timeout: 10000 }, async (t) => {
-  const result = await runAuthorization(t, "OTHER=value\n", {
-    browserAnswer: "n\ny\n",
-    answer: "",
-  });
-  assert.equal(result.openedUrl, null);
-  assert.ok(result.ghArgs);
-  assert.match(result.ghArgs, /^variable\nset\nSPOTIFY_AUTHORIZED_AT\n--body\n/);
-  assert.equal(result.exitCode, 0);
-});
-
-test("saves the token and updates the GitHub authorization date", { timeout: 10000 }, async (t) => {
+test("saves the token locally and prints it", { timeout: 10000 }, async (t) => {
   const result = await runAuthorization(
     t,
     "SPOTIFY_CLIENT_ID=client\r\nSPOTIFY_REFRESH_TOKEN=old\r\nOTHER=value\r\n"
   );
   assert.equal(result.stdout, "new-token_123\n");
-  assert.equal(result.clipboard, "new-token_123");
-  assert.match(result.stderr, /Refresh token copied to clipboard\./);
+  assert.doesNotMatch(result.stderr, /module\.register\(\) is deprecated/);
   assert.match(result.stderr, /Waiting for the redirect on .+ \.\.\.\n\nSPOTIFY_REFRESH_TOKEN:\n/);
-  assert.match(
-    result.stderr,
-    /Please update SPOTIFY_REFRESH_TOKEN in your hosting environment before continuing\./
-  );
   assert.equal(
     result.contents,
     "SPOTIFY_CLIENT_ID=client\r\nSPOTIFY_REFRESH_TOKEN=new-token_123\r\nOTHER=value\r\n"
   );
-  assert.ok(result.ghArgs);
+  assert.equal(result.cliCalls, null);
   assert.match(
-    result.ghArgs,
-    /^variable\nset\nSPOTIFY_AUTHORIZED_AT\n--body\n\d{4}-\d{2}-\d{2}\n$/
+    result.stderr,
+    /To upload this token to Vercel Production and deploy it, run:\nnpm run token:deploy/
   );
-  const date = result.ghArgs.trim().split("\n").at(-1);
-  assert.ok(result.stderr.includes(`GitHub variable SPOTIFY_AUTHORIZED_AT updated to ${date}.`));
+  assert.doesNotMatch(result.stderr, /Vercel Production refresh-token secret updated/);
   assert.equal(result.status, 200);
   assert.equal(result.exitCode, 0);
 });
@@ -277,86 +247,24 @@ test(
     const token = "opaque:token@value";
     const result = await runAuthorization(t, "SPOTIFY_REFRESH_TOKEN=old\n", { token });
     assert.equal(result.stdout, `${token}\n`);
-    assert.equal(result.clipboard, token);
     assert.equal(result.contents, `SPOTIFY_REFRESH_TOKEN=${token}\n`);
     assert.equal(result.exitCode, 0);
   }
 );
 
-test(
-  "continues with the printed token when clipboard access fails",
-  { timeout: 10000 },
-  async (t) => {
-    const result = await runAuthorization(t, "OTHER=value\n", { failClipboard: true });
-    assert.equal(result.stdout, "new-token_123\n");
-    assert.equal(result.clipboard, null);
-    assert.match(result.stderr, /Could not copy the token to the clipboard: clipboard unavailable/);
-    assert.match(result.stderr, /Use the printed token instead\./);
-    assert.ok(result.ghArgs);
-    assert.match(result.ghArgs, /^variable\nset\nSPOTIFY_AUTHORIZED_AT\n--body\n/);
-    assert.equal(result.exitCode, 0);
-  }
-);
-
-test("appends a missing token and reports GitHub failures", { timeout: 10000 }, async (t) => {
-  const result = await runAuthorization(t, "OTHER=value", { failGh: true });
+test("appends a missing token", { timeout: 10000 }, async (t) => {
+  const result = await runAuthorization(t, "OTHER=value");
   assert.equal(result.contents, "OTHER=value\nSPOTIFY_REFRESH_TOKEN=new-token_123\n");
   assert.equal(result.stdout, "new-token_123\n");
-  assert.match(result.stderr, /Token saved to \.env, but failed to update SPOTIFY_AUTHORIZED_AT/);
-  assert.ok(result.ghArgs);
-  const date = result.ghArgs.trim().split("\n").at(-1);
-  assert.ok(result.stderr.includes(`gh variable set SPOTIFY_AUTHORIZED_AT --body ${date}`));
-  assert.doesNotMatch(result.stderr, /GitHub variable SPOTIFY_AUTHORIZED_AT updated/);
   assert.equal(result.status, 200);
+  assert.equal(result.exitCode, 0);
+});
+
+test("rejects an invalid token without changing the environment", { timeout: 10000 }, async (t) => {
+  const result = await runAuthorization(t, "SPOTIFY_REFRESH_TOKEN=old\n", { token: "" });
+  assert.equal(result.contents, "SPOTIFY_REFRESH_TOKEN=old\n");
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /Spotify did not return a valid refresh token/);
+  assert.equal(result.status, 500);
   assert.equal(result.exitCode, 1);
 });
-
-test("does not update GitHub before deployment is confirmed", { timeout: 10000 }, async (t) => {
-  const result = await runAuthorization(t, "SPOTIFY_REFRESH_TOKEN=old\n", { answer: "n\n" });
-  assert.equal(result.contents, "SPOTIFY_REFRESH_TOKEN=new-token_123\n");
-  assert.equal(result.ghArgs, null);
-  assert.match(
-    result.stderr,
-    /GitHub reminder tracks the authorization date of the token deployed/
-  );
-  assert.match(result.stderr, /Would you like to update the date on GitHub\? \[Y\/n\]/);
-  assert.match(
-    result.stderr,
-    /GitHub variable not updated\. After deploying this token, run:\ngh variable set SPOTIFY_AUTHORIZED_AT --body \d{4}-\d{2}-\d{2}/
-  );
-  assert.equal(result.status, 200);
-  assert.equal(result.exitCode, 0);
-});
-
-test("updates GitHub when the default confirmation is accepted", { timeout: 10000 }, async (t) => {
-  const result = await runAuthorization(t, "SPOTIFY_REFRESH_TOKEN=old\n", { answer: "\n" });
-  assert.ok(result.ghArgs);
-  assert.match(result.ghArgs, /^variable\nset\nSPOTIFY_AUTHORIZED_AT\n--body\n/);
-  assert.match(result.stderr, /GitHub variable SPOTIFY_AUTHORIZED_AT updated to/);
-  assert.equal(result.exitCode, 0);
-});
-
-test(
-  "does not update GitHub when confirmation input is unavailable",
-  { timeout: 10000 },
-  async (t) => {
-    const result = await runAuthorization(t, "SPOTIFY_REFRESH_TOKEN=old\n", { answer: "" });
-    assert.equal(result.ghArgs, null);
-    assert.match(result.stderr, /GitHub variable not updated/);
-    assert.equal(result.exitCode, 0);
-  }
-);
-
-test(
-  "rejects an invalid token without updating the environment or GitHub",
-  { timeout: 10000 },
-  async (t) => {
-    const result = await runAuthorization(t, "SPOTIFY_REFRESH_TOKEN=old\n", { token: "" });
-    assert.equal(result.contents, "SPOTIFY_REFRESH_TOKEN=old\n");
-    assert.equal(result.stdout, "");
-    assert.equal(result.ghArgs, null);
-    assert.match(result.stderr, /Spotify did not return a valid refresh token/);
-    assert.equal(result.status, 500);
-    assert.equal(result.exitCode, 1);
-  }
-);

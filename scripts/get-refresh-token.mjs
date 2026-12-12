@@ -1,12 +1,10 @@
 // One-time (and every ~6 months) authorization to obtain a Spotify refresh token.
 // Run with `npm run token`; reads SPOTIFY_* values from .env.
 import { createHash, randomBytes } from "node:crypto";
-import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { createInterface } from "node:readline";
-import { promisify } from "node:util";
-import clipboard from "clipboardy";
+import { error as reportError, info, warning } from "./terminal/output.mjs";
+import { createPrompter } from "./terminal/prompt.mjs";
 import open from "open";
 
 const SCOPES = "user-top-read user-read-recently-played";
@@ -14,7 +12,7 @@ const SCOPES = "user-top-read user-read-recently-played";
 const { SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET, SPOTIFY_REDIRECT_URI } = process.env;
 
 if (!SPOTIFY_CLIENT_ID || !SPOTIFY_CLIENT_SECRET || !SPOTIFY_REDIRECT_URI) {
-  console.error(
+  reportError(
     "SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET and SPOTIFY_REDIRECT_URI must be set in .env (see .env.example)."
   );
   process.exit(1);
@@ -22,7 +20,7 @@ if (!SPOTIFY_CLIENT_ID || !SPOTIFY_CLIENT_SECRET || !SPOTIFY_REDIRECT_URI) {
 
 const redirect = new URL(SPOTIFY_REDIRECT_URI);
 if (redirect.protocol !== "http:" || !redirect.port) {
-  console.error(
+  reportError(
     "SPOTIFY_REDIRECT_URI must be an http loopback URL with a port, e.g. http://127.0.0.1:5173/callback"
   );
   process.exit(1);
@@ -80,44 +78,14 @@ async function saveToken(token) {
   await writeFile(".env", updated);
 }
 
-function authorizationDate() {
-  const now = new Date();
-  return [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, "0"),
-    String(now.getDate()).padStart(2, "0"),
-  ].join("-");
-}
-
-function githubCommand(date) {
-  return `gh variable set SPOTIFY_AUTHORIZED_AT --body ${date}`;
-}
-
-const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
-const lines = input[Symbol.asyncIterator]();
-
-async function ask(question, defaultYes = false) {
-  process.stderr.write(question);
-  const { value, done } = await lines.next();
-  return !done && (defaultYes ? /^(|y|yes)$/i : /^(y|yes)$/i).test(value.trim());
-}
-
-async function confirmDeployment() {
-  return ask(
-    "\nThe GitHub reminder tracks the authorization date of the token deployed to your hosting environment.\n" +
-      "Would you like to update the date on GitHub? [Y/n] ",
-    true
-  );
-}
+const prompter = createPrompter();
 
 async function promptToOpenBrowser() {
   let shouldOpen = false;
   try {
-    shouldOpen = await ask("Open the authorization URL in your browser? [Y/n] ", true);
+    shouldOpen = await prompter.ask("Open the authorization URL in your browser? [Y/n] ");
   } catch (e) {
-    console.error(
-      `\nCould not read browser confirmation: ${e.message}\nOpen the URL above instead.`
-    );
+    warning(`\nCould not read browser confirmation: ${e.message}\nOpen the URL above instead.`);
   }
   if (shouldOpen) {
     try {
@@ -125,7 +93,7 @@ async function promptToOpenBrowser() {
       const reportFailure = (code, signal) => {
         if (code !== 0) {
           const reason = signal ? `signal ${signal}` : `exit code ${code}`;
-          console.error(`\nCould not open the browser (${reason}). Open the URL above instead.`);
+          warning(`\nCould not open the browser (${reason}). Open the URL above instead.`);
         }
       };
       if (browser.exitCode === null && browser.signalCode == null) {
@@ -134,21 +102,10 @@ async function promptToOpenBrowser() {
         reportFailure(browser.exitCode, browser.signalCode);
       }
     } catch (e) {
-      console.error(`\nCould not open the browser: ${e.message}\nOpen the URL above instead.`);
+      warning(`\nCould not open the browser: ${e.message}\nOpen the URL above instead.`);
     }
   }
-  console.error(`\nWaiting for the redirect on ${SPOTIFY_REDIRECT_URI} ...\n`);
-}
-
-async function recordAuthorizationDate(date) {
-  try {
-    await promisify(execFile)("gh", ["variable", "set", "SPOTIFY_AUTHORIZED_AT", "--body", date]);
-  } catch (e) {
-    throw new Error(
-      `Token saved to .env, but failed to update SPOTIFY_AUTHORIZED_AT on GitHub: ${e.message}\n` +
-        `Run this command after fixing the error:\n${githubCommand(date)}`
-    );
-  }
+  info(`\nWaiting for the redirect on ${SPOTIFY_REDIRECT_URI} ...\n`, process.stderr);
 }
 
 let processing = false;
@@ -174,8 +131,8 @@ const server = createServer(async (request, response) => {
 
   if (url.searchParams.get("state") !== state) {
     finish(400, "State mismatch. Run the script again.");
-    console.error("State mismatch. Run the script again.");
-    input.close();
+    reportError("State mismatch. Run the script again.");
+    prompter.close();
     process.exitCode = 1;
     return;
   }
@@ -184,61 +141,45 @@ const server = createServer(async (request, response) => {
   const code = url.searchParams.get("code");
   if (error || !code) {
     finish(400, `Authorization failed: ${error ?? "no code returned"}`);
-    console.error(`Authorization failed: ${error ?? "no code returned"}`);
-    input.close();
+    reportError(`Authorization failed: ${error ?? "no code returned"}`);
+    prompter.close();
     process.exitCode = 1;
     return;
   }
 
   try {
     const { refresh_token } = await exchange(code);
-    const date = authorizationDate();
     await saveToken(refresh_token);
-    console.error("SPOTIFY_REFRESH_TOKEN:");
+    info("SPOTIFY_REFRESH_TOKEN:", process.stderr);
     console.log(refresh_token);
-    try {
-      await clipboard.write(refresh_token);
-      console.error("\nRefresh token copied to clipboard.");
-    } catch (e) {
-      console.error(
-        `Could not copy the token to the clipboard: ${e.message}\nUse the printed token instead.`
-      );
-    }
-    console.error(
-      "\nPlease update SPOTIFY_REFRESH_TOKEN in your hosting environment before continuing."
-    );
     finish(200, "Token saved. You can close this tab and return to the terminal.");
-    if (await confirmDeployment()) {
-      await recordAuthorizationDate(date);
-      console.error(`\nGitHub variable SPOTIFY_AUTHORIZED_AT updated to ${date}.`);
-    } else {
-      console.error(
-        `\nGitHub variable not updated. After deploying this token, run:\n${githubCommand(date)}`
-      );
-    }
+    info(
+      "\nTo upload this token to Vercel Production and deploy it, run:\nnpm run token:deploy",
+      process.stderr
+    );
   } catch (e) {
     if (!response.headersSent) {
       finish(500, "Authorization could not be completed. See the terminal.");
     }
-    console.error(`Authorization could not be completed: ${e.message}`);
+    reportError(`Authorization could not be completed: ${e.message}`);
     process.exitCode = 1;
   } finally {
-    input.close();
+    prompter.close();
   }
 });
 
 server.on("error", (error) => {
-  console.error(
+  reportError(
     error.code === "EADDRINUSE"
       ? `Cannot start Spotify authorization: ${redirect.hostname}:${redirect.port} is already in use. Stop the Vite dev server and try again.`
       : `Cannot start Spotify authorization: ${error.message}`
   );
-  input.close();
+  prompter.close();
   process.exitCode = 1;
 });
 
 server.listen(Number(redirect.port), redirect.hostname, () => {
-  console.error("Open this URL in your browser and approve access:\n");
-  console.error(`${authorizeUrl}\n`);
+  info("Open this URL in your browser and approve access:\n", process.stderr);
+  process.stderr.write(`${authorizeUrl}\n\n`);
   browserPrompt = promptToOpenBrowser();
 });
