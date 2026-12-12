@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
-import { register } from "node:module";
-import clipboard from "clipboardy";
+import { registerHooks } from "node:module";
 
-register(new URL("./token-loader.ts", import.meta.url), import.meta.url);
-
-clipboard.write = async (text) => {
-  if (process.env.TEST_CLIPBOARD_FAIL === "1") throw new Error("clipboard unavailable");
-  assert.ok(process.env.TEST_CLIPBOARD_FILE);
-  await writeFile(process.env.TEST_CLIPBOARD_FILE, text);
-};
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "open") {
+      return {
+        url: new URL("./token-browser.ts", import.meta.url).href,
+        shortCircuit: true,
+      };
+    }
+    return nextResolve(specifier, context);
+  },
+});
 
 globalThis.fetch = async (input, options) => {
   const request = new Request(input, options);
