@@ -48,7 +48,4 @@ jobs:
             --assignee "$OWNER" \
             --body "The Spotify refresh token was authorized on $AUTHORIZED_AT and expires after 6 months.
 
-          1. Run \`npm run token\` and approve access.
-          2. Update \`SPOTIFY_REFRESH_TOKEN\` in \`.env\` and in the hosting environment variables, then redeploy.
-          3. Run \`gh variable set SPOTIFY_AUTHORIZED_AT --body \"\$(date +%F)\"\`.
-          4. Close this issue."
+          Run \`npm run token\` and follow the prompts, then redeploy and close this issue."

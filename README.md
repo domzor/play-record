@@ -22,6 +22,7 @@ Spotify's Personal tier only allows an app to be used by its owner and up to fiv
 - Node.js 22.17 or newer
 - A Spotify Premium account (required by Spotify for the owner of a Personal-tier app)
 - A Spotify app from the [developer dashboard](https://developer.spotify.com/dashboard) with the redirect URI `http://127.0.0.1:5173/callback` (Spotify requires a loopback IP address, not `localhost`)
+- The [GitHub CLI](https://cli.github.com/), authenticated with permission to update repository variables
 
 ### Setup
 
@@ -36,7 +37,7 @@ Fill in `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` in `.env`, then get a re
 npm run token
 ```
 
-Open the printed URL, approve access, and add the printed `SPOTIFY_REFRESH_TOKEN=...` line to `.env`.
+Follow the prompts to authorize and save the token. Clipboard managers may retain the copied token.
 
 ```sh
 npm run dev
@@ -50,11 +51,7 @@ Import the repository as a Vercel project (the SvelteKit preset works out of the
 
 ### Refresh token expiry
 
-Spotify refresh tokens expire six months after authorization and cannot be renewed automatically. When the token expires, the page shows a message that access needs to be re-authorized. To renew it:
-
-1. Run `npm run token` and approve access.
-2. Update `SPOTIFY_REFRESH_TOKEN` in `.env` and in the Vercel environment variables, then redeploy.
-3. Record the new date: `gh variable set SPOTIFY_AUTHORIZED_AT --body "$(date +%F)"`.
+Spotify refresh tokens expire six months after authorization and cannot be renewed automatically. When the token expires, the page shows a message that access needs to be re-authorized. Run `npm run token` and follow the prompts, then redeploy.
 
 A monthly [GitHub Action](.github/workflows/token-reminder.yml) reads the `SPOTIFY_AUTHORIZED_AT` repository variable and opens an issue assigned to the repository owner once the token is about five months old.
 
@@ -66,7 +63,8 @@ A monthly [GitHub Action](.github/workflows/token-reminder.yml) reads the `SPOTI
 | `npm run build` | Production build (needs the env vars above) |
 | `npm run check` | Type-check with svelte-check                |
 | `npm run lint`  | Check formatting with Prettier              |
-| `npm run token` | Authorize with Spotify and print a token    |
+| `npm test`      | Run token authorization tests               |
+| `npm run token` | Authorize with Spotify and update the token |
 
 ## Notes
 
