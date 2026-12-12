@@ -57,14 +57,15 @@ A monthly [GitHub Action](.github/workflows/token-reminder.yml) reads the `SPOTI
 
 ## Scripts
 
-| Command         | Description                                 |
-| --------------- | ------------------------------------------- |
-| `npm run dev`   | Start the dev server                        |
-| `npm run build` | Production build (needs the env vars above) |
-| `npm run check` | Type-check with svelte-check                |
-| `npm run lint`  | Check formatting with Prettier              |
-| `npm test`      | Run token authorization tests               |
-| `npm run token` | Authorize with Spotify and update the token |
+| Command                | Description                                                 |
+| ---------------------- | ----------------------------------------------------------- |
+| `npm run dev`          | Start the dev server                                        |
+| `npm run build`        | Production build (needs the env vars above)                 |
+| `npm run check`        | Check Svelte diagnostics, including types and accessibility |
+| `npm run format:check` | Check formatting with Prettier                              |
+| `npm test`             | Run token authorization tests                               |
+| `npm run verify`       | Run tests, Svelte checks and formatting checks              |
+| `npm run token`        | Authorize with Spotify and update the token                 |
 
 ## Notes
 
