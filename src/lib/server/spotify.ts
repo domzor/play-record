@@ -26,12 +26,22 @@ export class SpotifyReauthorizationError extends SpotifyApiError {
 
 // Held in memory only; nothing is written to disk.
 let cached: { accessToken: string; expiresAt: number } | undefined;
+let refreshing: Promise<string> | undefined;
 
 async function getAccessToken(): Promise<string> {
   if (cached && cached.expiresAt > Date.now() + 30_000) {
     return cached.accessToken;
   }
 
+  if (!refreshing) {
+    refreshing = refreshAccessToken().finally(() => {
+      refreshing = undefined;
+    });
+  }
+  return refreshing;
+}
+
+async function refreshAccessToken(): Promise<string> {
   const response = await fetch(TOKEN_URL, {
     method: "POST",
     headers: {
@@ -64,12 +74,15 @@ async function getAccessToken(): Promise<string> {
 }
 
 async function get<T>(path: string, retry = true): Promise<T> {
+  const accessToken = await getAccessToken();
   const response = await fetch(`${API_URL}${path}`, {
-    headers: { Authorization: `Bearer ${await getAccessToken()}` },
+    headers: { Authorization: `Bearer ${accessToken}` },
   });
 
   if (response.status === 401 && retry) {
-    cached = undefined;
+    if (cached?.accessToken === accessToken) {
+      cached = undefined;
+    }
     return get<T>(path, false);
   }
 
