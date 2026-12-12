@@ -2,7 +2,7 @@
   "name": "play-record",
   "private": true,
   "license": "MIT",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "type": "module",
   "engines": {
     "node": ">=22.17"
@@ -16,7 +16,7 @@
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",
     "token": "node --env-file=.env scripts/get-refresh-token.mjs",
-    "test": "node --test scripts/get-refresh-token.test.mjs",
+    "test": "vitest run",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "format": "prettier --write .",
@@ -28,6 +28,7 @@
     "@sveltejs/kit": "3.5.2",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@tailwindcss/vite": "4.3.5",
+    "@types/node": "26.6.12",
     "clipboardy": "5.3.2",
     "open": "11.0.4",
     "prettier": "3.10.2",
@@ -37,7 +38,8 @@
     "svelte-check": "4.8.0",
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
-    "vite": "8.4.2"
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
   },
   "allowScripts": {
     "fsevents": false
