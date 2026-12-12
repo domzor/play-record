@@ -227,6 +227,16 @@ const server = createServer(async (request, response) => {
   }
 });
 
+server.on("error", (error) => {
+  console.error(
+    error.code === "EADDRINUSE"
+      ? `Cannot start Spotify authorization: ${redirect.hostname}:${redirect.port} is already in use. Stop the Vite dev server and try again.`
+      : `Cannot start Spotify authorization: ${error.message}`
+  );
+  input.close();
+  process.exitCode = 1;
+});
+
 server.listen(Number(redirect.port), redirect.hostname, () => {
   console.error("Open this URL in your browser and approve access:\n");
   console.error(`${authorizeUrl}\n`);

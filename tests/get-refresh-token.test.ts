@@ -6,42 +6,26 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { test, type TestContext } from "vitest";
 
-const script = fileURLToPath(new URL("./get-refresh-token.mjs", import.meta.url));
-const mockBrowser = `import { EventEmitter } from "node:events";
-import { writeFile } from "node:fs/promises";
-export default async function open(url) {
-  if (process.env.TEST_OPEN_FAIL === "1") throw new Error("browser unavailable");
-  if (process.env.TEST_OPEN_EXIT_FAIL === "1") {
-    const child = new EventEmitter();
-    child.exitCode = null;
-    setImmediate(() => child.emit("close", 1));
-    return child;
-  }
-  await writeFile(process.env.TEST_OPEN_FILE, url);
-  return { exitCode: 0 };
-}`;
-const loader = `export async function resolve(specifier, context, nextResolve) {
-  if (specifier === "open") return { url: ${JSON.stringify(`data:text/javascript,${encodeURIComponent(mockBrowser)}`)}, shortCircuit: true };
-  return nextResolve(specifier, context);
-}`;
-const mocks = `const { register } = await import("node:module");
-register(${JSON.stringify(`data:text/javascript,${encodeURIComponent(loader)}`)}, import.meta.url);
-const { default: clipboard } = await import(${JSON.stringify(import.meta.resolve("clipboardy"))});
-const { writeFile } = await import("node:fs/promises");
-clipboard.write = async (text) => {
-  if (process.env.TEST_CLIPBOARD_FAIL === "1") throw new Error("clipboard unavailable");
-  await writeFile(process.env.TEST_CLIPBOARD_FILE, text);
-};
-globalThis.fetch = async () => ({
-  ok: true, json: async () => ({ refresh_token: process.env.TEST_REFRESH_TOKEN })
-});`;
+const script = fileURLToPath(new URL("../scripts/get-refresh-token.mjs", import.meta.url));
+const mocks = new URL("./fixtures/token-mocks.ts", import.meta.url);
+
+interface AuthorizationOptions {
+  failGh?: boolean;
+  failClipboard?: boolean;
+  failOpen?: boolean;
+  failOpenExit?: boolean;
+  token?: string;
+  browserAnswer?: string | null;
+  answer?: string;
+  earlyCallback?: boolean;
+}
 
 async function runAuthorization(
-  t,
-  contents,
+  t: TestContext,
+  contents: string,
   {
     failGh = false,
     failClipboard = false,
@@ -51,10 +35,10 @@ async function runAuthorization(
     browserAnswer = "n\n",
     answer = "y\n",
     earlyCallback = false,
-  } = {}
+  }: AuthorizationOptions = {}
 ) {
   const dir = await mkdtemp(join(tmpdir(), "spotify-token-test-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
   await writeFile(join(dir, ".env"), contents);
   const gh = join(dir, "gh");
   await writeFile(
@@ -65,14 +49,16 @@ async function runAuthorization(
   const listener = createServer();
   listener.listen(0, "127.0.0.1");
   await once(listener, "listening");
-  const { port } = listener.address();
-  await new Promise((resolve, reject) =>
+  const address = listener.address();
+  assert.ok(address && typeof address !== "string");
+  const { port } = address;
+  await new Promise<void>((resolve, reject) =>
     listener.close((error) => (error ? reject(error) : resolve()))
   );
 
   const child = spawn(
     process.execPath,
-    ["--import", `data:text/javascript,${encodeURIComponent(mocks)}`, script],
+    ["--experimental-strip-types", "--import", mocks.href, script],
     {
       cwd: dir,
       env: {
@@ -92,7 +78,7 @@ async function runAuthorization(
       },
     }
   );
-  t.after(() => {
+  t.onTestFinished(() => {
     if (child.exitCode === null) child.kill();
   });
   let stdout = "";
@@ -100,7 +86,7 @@ async function runAuthorization(
   child.stdout.setEncoding("utf8").on("data", (chunk) => (stdout += chunk));
   child.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
   const exited = once(child, "exit");
-  async function waitFor(text) {
+  async function waitFor(text: string) {
     while (!stderr.includes(text)) {
       await Promise.race([
         once(child.stderr, "data"),
@@ -111,7 +97,9 @@ async function runAuthorization(
     }
   }
   await waitFor("Open the authorization URL in your browser? [Y/n]");
-  const url = new URL(stderr.match(/https:\/\/accounts\.spotify\.com\/authorize\?\S+/)[0]);
+  const match = stderr.match(/https:\/\/accounts\.spotify\.com\/authorize\?\S+/);
+  assert.ok(match, `Authorization URL missing from script output: ${stderr}`);
+  const url = new URL(match[0]);
   const callbackUrl = `http://127.0.0.1:${port}/callback?code=code&state=${url.searchParams.get("state")}`;
   const earlyResponse = earlyCallback ? fetch(callbackUrl) : null;
   if (browserAnswer === null) child.stdin.end();
@@ -136,6 +124,57 @@ async function runAuthorization(
     authorizeUrl: url.toString(),
   };
 }
+
+test(
+  "exits cleanly with guidance when the callback port is occupied",
+  { timeout: 10000 },
+  async (t) => {
+    const listener = createServer();
+    listener.listen(0, "127.0.0.1");
+    await once(listener, "listening");
+    t.onTestFinished(
+      () =>
+        new Promise<void>((resolve, reject) =>
+          listener.close((error) => (error ? reject(error) : resolve()))
+        )
+    );
+    const address = listener.address();
+    assert.ok(address && typeof address !== "string");
+    const child = spawn(
+      process.execPath,
+      ["--experimental-strip-types", "--import", mocks.href, script],
+      {
+        env: {
+          ...process.env,
+          SPOTIFY_CLIENT_ID: "client",
+          SPOTIFY_CLIENT_SECRET: "secret",
+          SPOTIFY_REDIRECT_URI: `http://127.0.0.1:${address.port}/callback`,
+        },
+      }
+    );
+    t.onTestFinished(() => {
+      if (child.exitCode === null) child.kill();
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => (stdout += chunk));
+    child.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
+    const [exitCode] = await once(child, "close");
+    assert.equal(exitCode, 1);
+    assert.equal(stdout, "");
+    assert.match(
+      stderr,
+      new RegExp(
+        `Cannot start Spotify authorization: 127\\.0\\.0\\.1:${address.port} is already in use\\.`
+      )
+    );
+    assert.match(stderr, /Stop the Vite dev server and try again\./);
+    assert.doesNotMatch(
+      stderr,
+      /Unhandled 'error' event|Open the authorization URL|https:\/\/accounts/
+    );
+  }
+);
 
 test("opens the authorization URL only after confirmation", { timeout: 10000 }, async (t) => {
   const result = await runAuthorization(t, "OTHER=value\n", { browserAnswer: "y\n" });
@@ -198,6 +237,7 @@ test("preserves piped answers for both prompts", { timeout: 10000 }, async (t) =
     answer: "",
   });
   assert.equal(result.openedUrl, null);
+  assert.ok(result.ghArgs);
   assert.match(result.ghArgs, /^variable\nset\nSPOTIFY_AUTHORIZED_AT\n--body\n/);
   assert.equal(result.exitCode, 0);
 });
@@ -219,6 +259,7 @@ test("saves the token and updates the GitHub authorization date", { timeout: 100
     result.contents,
     "SPOTIFY_CLIENT_ID=client\r\nSPOTIFY_REFRESH_TOKEN=new-token_123\r\nOTHER=value\r\n"
   );
+  assert.ok(result.ghArgs);
   assert.match(
     result.ghArgs,
     /^variable\nset\nSPOTIFY_AUTHORIZED_AT\n--body\n\d{4}-\d{2}-\d{2}\n$/
@@ -251,6 +292,7 @@ test(
     assert.equal(result.clipboard, null);
     assert.match(result.stderr, /Could not copy the token to the clipboard: clipboard unavailable/);
     assert.match(result.stderr, /Use the printed token instead\./);
+    assert.ok(result.ghArgs);
     assert.match(result.ghArgs, /^variable\nset\nSPOTIFY_AUTHORIZED_AT\n--body\n/);
     assert.equal(result.exitCode, 0);
   }
@@ -261,6 +303,7 @@ test("appends a missing token and reports GitHub failures", { timeout: 10000 }, 
   assert.equal(result.contents, "OTHER=value\nSPOTIFY_REFRESH_TOKEN=new-token_123\n");
   assert.equal(result.stdout, "new-token_123\n");
   assert.match(result.stderr, /Token saved to \.env, but failed to update SPOTIFY_AUTHORIZED_AT/);
+  assert.ok(result.ghArgs);
   const date = result.ghArgs.trim().split("\n").at(-1);
   assert.ok(result.stderr.includes(`gh variable set SPOTIFY_AUTHORIZED_AT --body ${date}`));
   assert.doesNotMatch(result.stderr, /GitHub variable SPOTIFY_AUTHORIZED_AT updated/);
@@ -287,6 +330,7 @@ test("does not update GitHub before deployment is confirmed", { timeout: 10000 }
 
 test("updates GitHub when the default confirmation is accepted", { timeout: 10000 }, async (t) => {
   const result = await runAuthorization(t, "SPOTIFY_REFRESH_TOKEN=old\n", { answer: "\n" });
+  assert.ok(result.ghArgs);
   assert.match(result.ghArgs, /^variable\nset\nSPOTIFY_AUTHORIZED_AT\n--body\n/);
   assert.match(result.stderr, /GitHub variable SPOTIFY_AUTHORIZED_AT updated to/);
   assert.equal(result.exitCode, 0);
