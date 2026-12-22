@@ -4,6 +4,25 @@ import type { Artist, Page, PlayHistory, Profile, TimeRange, Track } from "./spo
 const API_URL = "https://api.spotify.com/v1";
 const TOKEN_URL = "https://accounts.spotify.com/api/token";
 
+async function fetchWithRetries(url: string, options: RequestInit): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(url, options);
+    if (![500, 502, 503, 504].includes(response.status) || attempt === 2) {
+      return response;
+    }
+
+    const retryDelayMs = 250 * 2 ** attempt;
+    console.warn("Retrying Spotify request after an upstream failure.", {
+      url,
+      status: response.status,
+      attempt: attempt + 1,
+      retryDelayMs,
+    });
+    await response.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+  }
+}
+
 export class SpotifyApiError extends Error {
   constructor(
     message: string,
@@ -42,7 +61,7 @@ async function getAccessToken(): Promise<string> {
 }
 
 async function refreshAccessToken(): Promise<string> {
-  const response = await fetch(TOKEN_URL, {
+  const response = await fetchWithRetries(TOKEN_URL, {
     method: "POST",
     headers: {
       "Authorization": `Basic ${btoa(`${SPOTIFY_CLIENT_ID}:${SPOTIFY_CLIENT_SECRET}`)}`,
@@ -75,7 +94,7 @@ async function refreshAccessToken(): Promise<string> {
 
 async function get<T>(path: string, retry = true): Promise<T> {
   const accessToken = await getAccessToken();
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await fetchWithRetries(`${API_URL}${path}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
 
