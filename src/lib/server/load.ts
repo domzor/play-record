@@ -31,6 +31,7 @@ export async function loadSpotify<T>(
     if (e instanceof SpotifyReauthorizationError) {
       error(503, "Spotify access has expired and needs to be re-authorized.");
     }
+
     if (e instanceof SpotifyApiError && e.status === 429) {
       error(
         503,
@@ -39,6 +40,18 @@ export async function loadSpotify<T>(
           : "Spotify is rate limiting requests. Try again shortly."
       );
     }
+
+    if (e instanceof SpotifyApiError && e.status >= 500 && e.status <= 599) {
+      console.error("Spotify page load failed after an upstream server error.", {
+        status: e.status,
+        message: e.message,
+        reason: e.reason,
+        retryAfter: e.retryAfter,
+      });
+      setHeaders({ "cache-control": "no-store" });
+      error(503, "Spotify is temporarily unavailable. Try again shortly.");
+    }
+
     throw e;
   }
 }
